@@ -6,11 +6,11 @@ import M00NJestReporter from '../index.mjs';
 import { startMockIngest, fakeTest, fakeCase } from './helpers/mock-ingest.mjs';
 
 /**
- * How a run ends, and the three ways it used to end badly.
+ * How a run ends: the launch is closed, a file that never loaded is reported,
+ * and nothing is left holding the event loop open.
  *
- * Categories 2, 4 and 8 of the family failure-mode checklist. Everything here is
- * about the state the dashboard is left in when something goes wrong mid-run -
- * which is precisely when the user goes to look at it.
+ * Everything here is about the state the dashboard is left in when something
+ * goes wrong mid-run - which is precisely when the user goes to look at it.
  */
 
 let mock;
@@ -43,11 +43,10 @@ function results(overrides = {}) {
 // ------------------------------------------------- the breaker and run/end
 
 test('a run the breaker gave up on is still closed', async () => {
-  // The breaker exists so a dead server does not slow the suite down, and that
-  // part works. What did not: disabling the reporter also skipped run/end, so
-  // the launch stayed "Running" at the top of the Launches list forever - and a
-  // rolling deploy during a long suite is enough to produce one. The user then
-  // has a permanently open run nobody can close from the UI.
+  // The breaker stops the suite waiting on a dead server, but the launch it
+  // already opened stays "Running" until run/end closes it, and nothing in the
+  // UI can close it instead. A rolling deploy during a long suite is enough to
+  // trip the breaker.
   const r = reporter();
   await r.onRunStart({ numTotalTestSuites: 1 });
   assert.ok(r.runId, 'precondition: the run started');
@@ -69,10 +68,9 @@ test('a run the breaker gave up on is still closed', async () => {
 });
 
 test('a reporter disabled for missing configuration stays disabled', async () => {
-  // onRunStart reset `disabled` to false to recover from a previous watch-mode
-  // run - and that reset also undid the one set at construction for a missing
-  // key. Every forked PR without secrets then hit the network and reported our
-  // own failure into their log, which reads as our reporter crashing.
+  // onRunStart clears `disabled` so a watch session recovers from a transient
+  // outage. A missing key is not transient, so it has to survive that reset:
+  // every fork of a public repository without secrets is in this state.
   const r = new M00NJestReporter({}, { serverUrl: mock.url, apiKey: '' });
   r.log = (level, ...rest) => messages.push(`${level}: ${rest.join(' ')}`);
   assert.equal(r.disabled, true, 'precondition: no key means disabled');
@@ -85,8 +83,8 @@ test('a reporter disabled for missing configuration stays disabled', async () =>
 });
 
 test('watch mode still recovers a run disabled by a server that came back', async () => {
-  // The other direction, and the reason the reset was written. A transient
-  // outage must not disable reporting for the rest of the watch session.
+  // The other direction, and the reason the reset exists: a transient outage
+  // must not disable reporting for the rest of the watch session.
   const r = reporter();
   await r.onRunStart({ numTotalTestSuites: 1 });
   r.disabled = true;
@@ -100,11 +98,9 @@ test('watch mode still recovers a run disabled by a server that came back', asyn
 // -------------------------------------------------- a file that never loads
 
 test('a test file that fails to load is reported, not silently missing', async () => {
-  // The single most important thing a dashboard can show - the file that broke
-  // the build - was the one thing it could not. A syntax error or a bad import
-  // means Jest never calls onTestCaseStart for anything in the file, so nothing
-  // was ever sent: the launch simply had fewer tests than the run before it,
-  // with no indication that a file had died.
+  // A syntax error or a bad import means Jest never calls onTestCaseStart for
+  // anything in the file. Without a synthetic result the launch simply has fewer
+  // tests than the run before it, with no indication that a file died.
   const r = reporter();
   await r.onRunStart({ numTotalTestSuites: 1 });
 
@@ -151,11 +147,9 @@ test('a file that loaded fine adds nothing extra', async () => {
 // ------------------------------------------------------- the lingering timer
 
 test('the process exits as soon as the run is over', async () => {
-  // The wait for pending operations raced against a 60-second timeout that was
-  // never cleared on the winning path. Node keeps that handle alive, so every
-  // run - including every green one - ended with Jest's "did not exit one
-  // second after the test run completed" warning, and sent the user hunting
-  // for an open handle in their own code. That search is the expensive part.
+  // The wait for pending operations races a 60-second timeout, and an uncleared
+  // handle keeps Node's event loop alive for the rest of that minute - which
+  // Jest reports as "did not exit one second after the test run completed".
   //
   // Measured from outside, because nothing inside the process can tell our
   // timer apart from the test runner's own.

@@ -6,14 +6,14 @@ import M00NJestReporter from '../index.mjs';
 /**
  * A server that answers its headers and then stops.
  *
- * Category 2 of the failure-mode checklist, and the one shape a timeout is
- * supposed to cover. fetch resolves as soon as the headers arrive, so a timeout
- * cleared at that moment is disarmed before the body has been read - and a body
- * that never arrives then waits forever, with nothing left to interrupt it.
+ * The one shape a timeout is supposed to cover. fetch resolves as soon as the
+ * headers arrive, so a timeout cleared at that moment is disarmed before the
+ * body has been read, and a body that never arrives then waits forever with
+ * nothing left to interrupt it.
  *
- * A reporter that hangs is worse than one that loses data. The suite has already
- * finished; the process simply never exits, and the user sees a CI job that runs
- * until the platform kills it, with no output pointing anywhere near reporting.
+ * A reporter that hangs is worse than one that loses data: the suite has already
+ * finished, the process simply never exits, and nothing in the output points
+ * anywhere near reporting.
  */
 
 let server = null;

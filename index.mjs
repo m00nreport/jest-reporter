@@ -134,18 +134,12 @@ function stripAnsi(str) {
 // HTTP CLIENT - Simple fetch with retry and timeout
 // ============================================================================
 
-// Errors no retry can fix, read off services/ingest rather than copied from a
-// sibling reporter.
+// Errors no retry can fix, read off services/ingest. Enumerated rather than
+// sampled: a code missing from here costs a full retry cycle on every call for
+// the rest of the suite.
 //
-// This list held three of these eleven. Each missing code cost a full retry cycle
-// - three attempts and two backoff sleeps - on every call for the rest of the
-// suite, and RUN_ATTACHMENT_LIMIT_EXCEEDED is the worst of them: once a run is
-// over its quota, EVERY remaining attachment paid that cycle to be told the same
-// thing again.
-//
-// PROJECT_NOT_FOUND is kept although the current service never sends it: an older
-// self-hosted deployment might, and a code that costs nothing to carry is cheaper
-// than the retry storm its absence would cause.
+// PROJECT_NOT_FOUND is kept although the current service never sends it: an
+// older self-hosted deployment might, and carrying a code costs nothing.
 const PERMANENT_ERROR_CODES = new Set([
   'PROJECT_NOT_FOUND',
   'API_KEY_REQUIRED',
@@ -164,10 +158,9 @@ const PERMANENT_ERROR_CODES = new Set([
 /**
  * A positive finite number, or the default.
  *
- * Options arrive from a JSON config file as often as from code, so "30000" and
- * "" and null all turn up here. Zero is rejected deliberately: as a timeout it
- * would abort instantly and as a retry count it would send nothing at all, and
- * neither is what anyone means by setting it.
+ * Options arrive from a JSON config file as often as from code, so "30000", ""
+ * and null all turn up here. Zero is rejected: as a timeout it aborts instantly
+ * and as a retry count it sends nothing.
  */
 /**
  * The key a test case is tracked under.
@@ -230,13 +223,9 @@ class HttpClient {
           signal: controller.signal,
         });
 
-        // The timeout stays ARMED until the body has been read. fetch resolves as
-        // soon as the headers arrive, so clearing it here - which is where it used
-        // to be - disarmed the only thing that could interrupt a body that never
-        // comes. A server answering its headers and then stalling left this call
-        // waiting forever, with the suite already finished and nothing in the
-        // output pointing anywhere near reporting. A reporter that hangs someone's
-        // CI job is worse than one that loses their data.
+        // The timeout stays armed until the body has been read. fetch resolves as
+        // soon as the headers arrive, so clearing it here would disarm the only
+        // thing that can interrupt a body that never comes.
         if (response.ok) {
           const parsed = await response.json().catch(() => ({ ok: true }));
           clearTimeout(timeoutId);
@@ -339,13 +328,9 @@ export default class M00NJestReporter {
       ? options.attributes 
       : {};
     this.debug = options.debug || process.env.M00N_DEBUG === 'true';
-    // `realtime`, `flushInterval`, `maxBatchSize` and `includeConsole` used to be
-    // read here and then used by nothing: this reporter sends every result as it
-    // completes and has no batcher to configure, and console output is captured
-    // per FILE by Jest, so "attach it to each test" was never implementable as
-    // written. They are gone rather than faked - a documented option that does
-    // nothing is worse than an absent one, because the user stops looking for
-    // the real cause.
+    // No batching or streaming options: every result is sent as it completes.
+    // Console output is captured per file by Jest rather than per test, so it is
+    // not attached to individual results here.
     this.includeCoverage = options.includeCoverage || false;
     this.includeSnapshots = options.includeSnapshots !== false;
     this.slowTestThreshold = positiveNumber(options.slowTestThreshold, 5000);
@@ -416,12 +401,9 @@ export default class M00NJestReporter {
     this.errorMessages = [];
     
     // Validate required options
-    // _unconfigured, not just disabled: onRunStart resets `disabled` so a
-    // watch session recovers from a transient outage, and that reset used to
-    // undo this one too. Every forked PR without secrets then went to the
-    // network anyway and printed our failure into their log, which reads as our
-    // reporter crashing on them. A missing option cannot be fixed by a retry,
-    // so it is remembered separately and the reset leaves it alone.
+    // Recorded as _unconfigured as well as disabled: onRunStart clears
+    // `disabled` so a watch session recovers from a transient outage, and a
+    // missing option is not something a retry can fix.
     if (!this.serverUrl) {
       this.log('warn', '"serverUrl" is required. Set via options or M00N_SERVER_URL env. Reporter disabled.');
       this.disabled = true;
@@ -437,15 +419,10 @@ export default class M00NJestReporter {
     }
     
     // Initialize HTTP client
-    // Read from the caller rather than hardcoded. Both of these are documented
-    // options and both were pinned here, so setting either did nothing at all -
-    // and the one situation where a user reaches for them is the one where the
-    // defaults are already failing them.
     this.http = new HttpClient(this.serverUrl, {
       apiKey: this.apiKey,
       timeout: positiveNumber(options.timeout, 30000),
-      // noRetry is the documented "send each request once", and it was read
-      // nowhere. It collapses to a retry ceiling of 1.
+      // noRetry is "send each request once": a retry ceiling of 1.
       maxRetries: options.noRetry ? 1 : positiveNumber(options.maxRetries, 3),
       debug: this.debug,
     });
@@ -494,15 +471,14 @@ export default class M00NJestReporter {
    *   - showStatus: boolean - Whether to show status updates
    */
   /**
-   * Liveness probe. Two paths, a validated body, and no authority over anything.
+   * Liveness probe. Advisory: it chooses the wording of a failure message and
+   * has no authority over whether reporting happens.
    *
    * /api/ingest/health is tried first because it is the edge-routable path in the
    * published contract and the one that survives a proxy forwarding only /api/*.
-   * The body check is the half that matters in production: the M00N Report cloud
-   * answers an unrouted path with the single-page app shell and a 200, so a probe
-   * reading only the status passes against a service it never reached - which made
-   * a fail-closed gate simultaneously fail-open, and is why this survived to a
-   * published release.
+   * The body is checked rather than the status alone: an unrouted path can answer
+   * 200 with the single-page app shell, which no status check tells apart from a
+   * healthy service.
    */
   async probeHealth() {
     const base = String(this.serverUrl || '').replace(/[/]+$/, '');
@@ -523,10 +499,8 @@ export default class M00NJestReporter {
   }
 
   async onRunStart(results, options) {
-    // Created on the FIRST line, before anything that can yield. A test case can
-    // reach onTestCaseStart in the same tick this is called, and a promise
-    // assigned later is undefined at exactly the moment it is needed - which is
-    // the whole scenario: a fast first test against a slow run/start.
+    // Created before anything that can yield: onTestCaseStart can arrive in the
+    // same tick and needs something to await while run/start is in flight.
     this._runStartPromise = new Promise((resolve) => { this._runStartReady = resolve; });
 
     // =========================================================================
@@ -585,10 +559,8 @@ export default class M00NJestReporter {
     // End of state reset
     // =========================================================================
 
-    // A reporter that told the user it was disabled makes no request at all -
-    // not even the health probe. Anything else contradicts the warning it
-    // printed, and on a forked PR without secrets that lone failing request is
-    // the only thing the contributor sees from us.
+    // A reporter that told the user it was disabled makes no request at all,
+    // not even the health probe.
     if (this.disabled) {
       this._runStartReady?.();
       return;
@@ -605,12 +577,9 @@ export default class M00NJestReporter {
 
       this.log('info', `Starting run with ${total} test suites (estimated: ${formatDuration(this.runMetadata.estimatedTime * 1000)})...`);
 
-      // The probe is ADVISORY. It used to return here, which disabled the whole
-      // run on one unroutable GET - and behind a reverse proxy that forwards only
-      // /api/*, or on any server that does not implement that path, that is every
-      // run. run/start below is what actually decides whether reporting is
-      // possible; this only chooses the wording when run/start has independently
-      // failed.
+      // Advisory, and deliberately not a gate: a proxy forwarding only /api/*, or
+      // a server without this path, would otherwise silence every run. run/start
+      // below is what decides whether reporting is possible.
       const probeOk = await this.probeHealth();
 
       // Build launch metadata
@@ -630,8 +599,8 @@ export default class M00NJestReporter {
       };
 
       // Start run - project is determined by the API key
-      // Held so a test case that finishes first can wait for it instead of being
-      // dropped. Assigned to the promise, not to its result, which is the point.
+      // Held as a promise, not as its result: a test case that finishes first
+      // waits on it instead of being dropped.
       const runStartPromise = this.http.post('/api/ingest/v2/run/start', {
         launch: this.launch,
         tags: this.tags,
@@ -669,9 +638,8 @@ export default class M00NJestReporter {
       this.addError(`Reporter initialization failed: ${err.message}`);
       this.disabled = true;
     } finally {
-      // In a finally, not in the catch. Anything waiting on run/start must be
-      // released on EVERY exit from this function, and a reporter that hangs a
-      // user's suite is a worse failure than one that drops a test.
+      // In a finally, not in the catch: anything waiting on run/start has to be
+      // released on every exit from this function, including the early ones.
       this._runStartReady?.();
     }
   }
@@ -730,13 +698,11 @@ export default class M00NJestReporter {
    *   - startedAt?: number - Start timestamp
    */
   async onTestCaseStart(test, testCaseStartInfo) {
-    // Deliberately NOT gated on runId. This returned early while run/start was in
-    // flight, so a test that finished first was never tracked and its result had
-    // nowhere to go - the same defect the Playwright reporter carried, and the
-    // same ordinary trigger: a fast first test on a link slower than the suite,
-    // which is a CI runner in a different region.
+    // Deliberately not gated on runId: run/start can still be in flight when the
+    // first test finishes, and returning early would leave that test untracked
+    // with nowhere to send its result.
     //
-    // Everything up to activeTestCases.set must run BEFORE this function yields,
+    // Everything up to activeTestCases.set runs before this function yields,
     // because Jest does not await it and onTestCaseResult can arrive first. Only
     // the network call below waits.
     if (this.disabled) return;
@@ -770,11 +736,9 @@ export default class M00NJestReporter {
       ];
       
       // Store active test case info (including attempt number)
-      // Keyed by file AND name. fullName alone collides across files, and Jest
-      // reuses names constantly - "renders", "returns 200", "throws on bad input".
-      // The second start overwrote the first, so the first test's result was
-      // posted against the second test's id and the first was never completed:
-      // one wrong result, one test left hanging in the dashboard forever.
+      // Keyed by file AND name. Jest reuses names across files constantly, and a
+      // key of fullName alone would report one test's result against another
+      // test's id and leave that other test never completed.
       this.activeTestCases.set(caseKey(filePath, fullName), {
         testId,
         startedAt,
@@ -1064,14 +1028,10 @@ export default class M00NJestReporter {
         this.testResults.coverage.files.push(fileName);
       }
       
-      // A file that never loaded reports itself.
-      //
-      // A syntax error or a bad import means Jest calls no per-test hook for
-      // anything in the file - there are no test cases to report, because none
-      // were ever defined. So the single most important thing a dashboard can
-      // show, the file that broke the build, was the one thing it could not:
-      // the launch just had fewer tests than the run before it, with nothing to
-      // say why. One synthetic result per dead file, carrying the load error.
+      // A file that never loaded reports itself. A syntax error or a bad import
+      // defines no test cases, so Jest calls no per-test hook for the file and
+      // nothing about it would otherwise reach the dashboard: one synthetic
+      // result per dead file, carrying the load error.
       this.reportSuiteLoadFailure(testResult, filePath, fileName);
 
       // Process any test cases that weren't handled by onTestCaseResult
@@ -1255,9 +1215,8 @@ export default class M00NJestReporter {
    */
   async onRunComplete(testContexts, results) {
     // Idempotent. Jest normally calls this once, but watch mode reuses the same
-    // reporter instance and a wrapping reporter can call it again; the cost of
-    // not guarding it is a duplicate run/end and a duplicate summary, both of
-    // which read as a bug in the reporter rather than in the caller.
+    // reporter instance and a wrapping reporter can call it again; a second pass
+    // would send a duplicate run/end and print a duplicate summary.
     if (this._completed) return;
     this._completed = true;
 
@@ -1270,10 +1229,8 @@ export default class M00NJestReporter {
       }
     };
     
-    // Only `!this.runId` returns early. A reporter disabled mid-run still has a
-    // launch open on the server, and skipping run/end left it "Running" at the
-    // top of the Launches list forever - a rolling deploy during a long suite
-    // was enough to produce one, and nothing in the UI can close it.
+    // Only a missing runId returns early. A reporter disabled mid-run still has
+    // a launch open on the server, and run/end is the only thing that closes it.
     if (!this.runId) {
       printSummaryOnExit();
       return;
@@ -1286,11 +1243,8 @@ export default class M00NJestReporter {
       // on, and waiting on them only delays the one request still worth making.
       if (!this.disabled && this.pendingOperations.length > 0) {
         this.log('info', `Waiting for ${this.pendingOperations.length} pending operations...`);
-        // The handle is cleared on BOTH paths. Left running, it holds Node's
-        // event loop open for the full minute after an otherwise finished run,
-        // which is what produced Jest's "did not exit one second after the test
-        // run completed" on every green run - and sent the user looking for an
-        // open handle in their own code.
+        // Cleared on both paths. Left running, the handle holds Node's event
+        // loop open for the full minute after an otherwise finished run.
         let timer = null;
         try {
           const timeout = new Promise(resolve => {
@@ -1465,17 +1419,12 @@ export default class M00NJestReporter {
 
   /**
    * Required by the Jest reporter interface, and the one method here that can
-   * change the outcome of someone's build.
+   * change the outcome of someone's build: Jest fails the run and exits
+   * non-zero if this returns anything truthy.
    *
-   * Jest calls this after the run and FAILS the run, exiting non-zero, if it
-   * returns anything truthy. It exists so a reporter can abort a build. This
-   * reporter never wants that: a reporting problem is not a test failure, and
-   * that promise is the reason it is safe to add to a pipeline that matters.
-   *
-   * So it returns undefined unconditionally, and the field it used to return is
-   * gone rather than merely unassigned - there is nothing left to set by
-   * accident. Failures are recorded with addError() and printed in the run
-   * summary, which informs without deciding.
+   * A reporting problem is not a test failure, so this returns undefined
+   * unconditionally. Failures are recorded with addError() and printed in the
+   * run summary, which informs without deciding.
    *
    * @returns {undefined} always
    */

@@ -10,14 +10,13 @@ const require = createRequire(import.meta.url);
  * separate hand-written class that forwards to the ESM one. Two things follow,
  * and both have to be checked here rather than assumed.
  *
- * First, the never-fail-the-run guarantee has to survive the extra hop: Jest
- * calls getLastError on the wrapper, not on the reporter, so a fix applied only
- * to the ESM class would leave every CJS user's build still failing.
+ * First, the never-fail-the-run guarantee has to hold at the extra hop: Jest
+ * calls getLastError on the wrapper, not on the reporter.
  *
  * Second, the wrapper is a hand-maintained mirror of the class surface. A hook
  * added to the class and forgotten here is silently never called - no error, no
- * warning, just missing data for half the userbase. So the surfaces are compared
- * rather than described.
+ * warning, just missing data for every CommonJS user. So the surfaces are
+ * compared rather than described.
  */
 
 test('the wrapper forwards every hook the reporter defines', async () => {

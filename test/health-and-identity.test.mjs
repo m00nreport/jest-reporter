@@ -4,9 +4,9 @@ import M00NJestReporter from '../index.mjs';
 import { startMockIngest, fakeTest, fakeCase } from './helpers/mock-ingest.mjs';
 
 /**
- * Two ways a whole run's results disappear without anyone being told.
- *
- * Categories 2 and 7 of the failure-mode checklist.
+ * Two ways a whole run's results can disappear without anyone being told: a
+ * health probe that misreads the server, and a state key that cannot tell two
+ * tests apart.
  */
 
 let mock;
@@ -38,8 +38,7 @@ const RESULTS = {
 test('a 404 on the probe path does not silence a run the server accepts', async () => {
   // The shape a reverse proxy forwarding only /api/* produces, and the shape of
   // any server that simply does not implement the path. run/start succeeds, so
-  // there IS a launch - and the reporter used to disable itself anyway and leave
-  // it empty forever.
+  // there is a launch, and it has to be filled.
   mock.route('/healthz', 404, { error: 'not found' });
 
   const r = reporter();
@@ -50,9 +49,8 @@ test('a 404 on the probe path does not silence a run the server accepts', async 
 });
 
 test('an SPA shell answering 200 is not taken for a healthy service', async () => {
-  // The reason a status-only probe survived so long: the cloud answers an
-  // unrouted path with the app shell and a 200, so the gate passes against a
-  // service it never reached. Fail-closed and fail-open at the same time.
+  // The cloud answers an unrouted path with the app shell and a 200, so a
+  // status-only probe passes against a service it never reached.
   mock.route('/healthz', 200, '<!doctype html><html></html>', 'text/html');
   mock.route('/api/ingest/health', 404, { error: 'not found' });
   mock.route('/run/start', 500, { error: 'boom' });
@@ -79,11 +77,9 @@ test('a probe that fails is not what decides whether reporting happens', async (
 // ------------------------------------------------------------- identity
 
 test('two tests with the same name in different files both arrive', async () => {
-  // activeTestCases was keyed on fullName alone, and Jest reuses names across
-  // files constantly - "renders", "returns 200", "throws on bad input". The
-  // second start overwrote the first, so the first test's result was posted
-  // against the second test's id and the first was never completed at all: one
-  // wrong result, one test hanging in the dashboard forever.
+  // Jest reuses names across files constantly - "renders", "returns 200",
+  // "throws on bad input". A state key of fullName alone cannot tell them apart
+  // and reports one test's result against the other's id.
   const r = reporter();
   await r.onRunStart({ numTotalTestSuites: 2 });
 

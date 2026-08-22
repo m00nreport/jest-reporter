@@ -9,12 +9,8 @@ import { startMockIngest } from './helpers/mock-ingest.mjs';
  * Every option in the README must be read by the code, and every option the
  * code reads must be in the README.
  *
- * Category 9 of the family failure-mode checklist. Four documented options were
- * assigned to a field and then used by nothing - `realtime` and `includeConsole`
- * on a reporter with no batcher and no per-test console, `flushInterval` and
- * `maxBatchSize` on one that never batches. A documented option that does
- * nothing is worse than an absent one: the user sets it, the symptom stays, and
- * they stop looking for the real cause.
+ * A documented option that does nothing is worse than an absent one: the user
+ * sets it, the symptom stays, and they stop looking for the real cause.
  *
  * The two directions are checked separately because they fail separately: the
  * first catches a promise we do not keep, the second catches a knob we ship
@@ -58,9 +54,8 @@ test('every option the reporter reads is documented', () => {
 });
 
 test('noRetry sends each request exactly once', async () => {
-  // It was documented from the first release and read by nothing, so the one
-  // situation a user reaches for it - a slow network padding their CI time -
-  // was exactly the situation where it did not help.
+  // A failing call is where it matters: the next test shows the same server
+  // answer costing three attempts without it.
   const mock = await startMockIngest();
   try {
     mock.route('/run/start', 500, { error: 'boom' });

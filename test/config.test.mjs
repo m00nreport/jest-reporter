@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import M00NJestReporter from '../index.mjs';
 
 /**
- * Options that are documented and were read from nowhere.
+ * The documented options reach the HTTP client, and a hostile value falls back
+ * to the documented default.
  *
- * Category 1 of the failure-mode checklist. A setting that silently does nothing
- * is worse than one that does not exist: the user changes it, the behaviour does
- * not change, and they conclude the problem is elsewhere.
+ * A setting that silently does nothing is worse than one that does not exist:
+ * the user changes it, the behaviour does not change, and they conclude the
+ * problem is elsewhere.
  */
 
 function clientOf(options) {

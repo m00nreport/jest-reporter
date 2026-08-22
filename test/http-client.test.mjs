@@ -4,15 +4,11 @@ import M00NJestReporter from '../index.mjs';
 import { startMockIngest } from './helpers/mock-ingest.mjs';
 
 /**
- * What the transport does when the server says no.
+ * What the transport does when the server says no: which failures are retried,
+ * which are answered once, and what an unparseable body does.
  *
- * Categories 2, 3 and 4 of the family failure-mode checklist. Every assertion is
- * on the number of requests the mock received, because "was this retried" has no
- * other honest answer.
- *
- * The permanent-code list here is the shortest in the family - three entries
- * where the ingest service emits eleven codes a retry cannot fix - so most of
- * this file is about what that costs.
+ * Every assertion is on the number of requests the mock received, because "was
+ * this retried" has no other honest answer.
  */
 
 let mock;
@@ -65,9 +61,9 @@ test('a transient error that never clears gives up rather than looping', async (
 // ------------------------------------------------------------------ permanent
 
 // Every code the ingest service emits that a retry cannot fix, read off
-// services/ingest. Enumerated rather than sampled, because this reporter's list
-// held three of them and the missing eight each cost a full retry cycle on every
-// call for the rest of the suite.
+// services/ingest. Enumerated rather than sampled: a code missing from the
+// reporter's list costs a full retry cycle on every call for the rest of the
+// suite.
 const PERMANENT = [
   'API_KEY_REQUIRED',
   'INVALID_API_KEY',
@@ -107,8 +103,8 @@ test('an unrecognised error code is still retried', async () => {
 // ------------------------------------------------------- bodies that are not ours
 
 test('a non-JSON error body does not throw out of the client', async () => {
-  // A proxy answering 413 with HTML is the common shape. In the JUnit reporter the
-  // equivalent threw an unchecked exception straight into the user's test.
+  // A proxy answering 413 with HTML is the common shape, and parsing it as JSON
+  // must not throw out into the user's run.
   mock.route('/test/complete', 413, '<html>Payload Too Large</html>', 'text/html');
 
   const resp = await http.post('/api/ingest/v2/test/complete', {});

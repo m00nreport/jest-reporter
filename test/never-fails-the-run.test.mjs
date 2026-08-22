@@ -10,10 +10,7 @@ import M00NJestReporter from '../index.mjs';
  * Jest enforces the opposite of that promise through one channel. After the run
  * it calls `getLastError()` on every reporter, and a truthy return makes Jest
  * fail the run and exit non-zero - that method exists precisely so a reporter
- * can say "abort the build". Ours answered it with whatever fell out of its own
- * catch blocks, so an unexpected throw inside the reporter turned a green suite
- * red. The log lines beside those assignments read "Tests will continue without
- * reporting", which is what the code believed it was doing.
+ * can say "abort the build".
  *
  * These tests pin the contract rather than any single throw site. The inputs
  * below stand in for "something unexpected happened"; the whole reason those
@@ -32,8 +29,7 @@ function startedReporter(options = OPTIONS) {
 test('getLastError stays empty when onRunComplete throws internally', async () => {
   // Reaches the outer catch in onRunComplete: the status decision reads
   // results.numFailedTests with no guard, so a results object of an unexpected
-  // shape throws there. Before the fix this stored the TypeError and Jest failed
-  // the run over it.
+  // shape throws there.
   const reporter = startedReporter();
 
   await reporter.onRunComplete(new Set(), undefined);
@@ -91,7 +87,7 @@ test('getLastError stays empty when the reporter disabled itself for missing con
 test('the reporter records the problem instead of swallowing it', async () => {
   // Not failing the run must not mean saying nothing. The information belongs in
   // the end-of-run summary, which is the channel that informs without deciding.
-  // If this ever goes quiet, the fix above has turned into data loss.
+  // If this ever goes quiet, never failing the run has become silent data loss.
   const reporter = startedReporter();
 
   await reporter.onRunComplete(new Set(), undefined);

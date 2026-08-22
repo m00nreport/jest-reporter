@@ -7,9 +7,9 @@ import { startMockIngest, fakeTest, fakeCase } from './helpers/mock-ingest.mjs';
  * Hooks arriving in an order the reporter did not expect, and what it says when
  * they do.
  *
- * Categories 1, 6, 8 and 9 of the family failure-mode checklist. Jest calls every
- * hook whatever state the reporter is in, and runs its tests in worker processes
- * by default, so "this cannot happen" is not a defence available here.
+ * Jest calls every hook whatever state the reporter is in, and runs its tests in
+ * worker processes by default, so "this cannot happen" is not a defence
+ * available here.
  */
 
 let mock;
@@ -39,10 +39,8 @@ const RESULTS = {
 // ------------------------------------------------------------------ ordering
 
 test('a test case that completes before run/start resolves is still reported', async () => {
-  // The defect that cost the Playwright reporter a whole test and its
-  // attachments: the hook returns early while runId is unset, so nothing is
-  // tracked and the result has nowhere to go. A fast first test against a slow
-  // link is the ordinary shape of a CI runner in another region.
+  // A fast first test against a slow link is the ordinary shape of a CI runner
+  // in another region: the result arrives while run/start is still unanswered.
   mock.hold('/run/start', 300);
 
   const r = reporter();
@@ -127,8 +125,8 @@ test('a retried test case carries an incrementing retry index', async () => {
 // ---------------------------------------------------------------- identity
 
 test('two tests with the same name in different files are distinct', async () => {
-  // The state key was fullName alone once, which collides across files and
-  // attributes one test's result to another - wrong results and wrong flakiness.
+  // fullName collides across files, so the state key includes the file. Without
+  // it one test's result is attributed to the other, and so is its flakiness.
   const r = reporter();
   await r.onRunStart({ numTotalTestSuites: 2 });
 
