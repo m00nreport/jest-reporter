@@ -161,6 +161,19 @@ const PERMANENT_ERROR_CODES = new Set([
   'UPLOAD_NOT_FOUND',
 ]);
 
+/**
+ * A positive finite number, or the default.
+ *
+ * Options arrive from a JSON config file as often as from code, so "30000" and
+ * "" and null all turn up here. Zero is rejected deliberately: as a timeout it
+ * would abort instantly and as a retry count it would send nothing at all, and
+ * neither is what anyone means by setting it.
+ */
+function positiveNumber(value, fallback) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
 class HttpClient {
   constructor(baseUrl, options = {}) {
     this.baseUrl = baseUrl.replace(/\/$/, '');
@@ -204,13 +217,21 @@ class HttpClient {
           signal: controller.signal,
         });
 
-        clearTimeout(timeoutId);
-
+        // The timeout stays ARMED until the body has been read. fetch resolves as
+        // soon as the headers arrive, so clearing it here - which is where it used
+        // to be - disarmed the only thing that could interrupt a body that never
+        // comes. A server answering its headers and then stalling left this call
+        // waiting forever, with the suite already finished and nothing in the
+        // output pointing anywhere near reporting. A reporter that hangs someone's
+        // CI job is worse than one that loses their data.
         if (response.ok) {
-          return await response.json().catch(() => ({ ok: true }));
+          const parsed = await response.json().catch(() => ({ ok: true }));
+          clearTimeout(timeoutId);
+          return parsed;
         }
 
         const errorData = await response.json().catch(() => ({}));
+        clearTimeout(timeoutId);
         
         // Permanent errors - don't retry
         if (PERMANENT_ERROR_CODES.has(errorData.code)) {
@@ -428,10 +449,14 @@ export default class M00NJestReporter {
     }
     
     // Initialize HTTP client
+    // Read from the caller rather than hardcoded. Both of these are documented
+    // options and both were pinned here, so setting either did nothing at all -
+    // and the one situation where a user reaches for them is the one where the
+    // defaults are already failing them.
     this.http = new HttpClient(this.serverUrl, {
       apiKey: this.apiKey,
-      timeout: 30000,
-      maxRetries: 3,
+      timeout: positiveNumber(options.timeout, 30000),
+      maxRetries: positiveNumber(options.maxRetries, 3),
       debug: this.debug,
     });
     
