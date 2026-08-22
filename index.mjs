@@ -134,6 +134,33 @@ function stripAnsi(str) {
 // HTTP CLIENT - Simple fetch with retry and timeout
 // ============================================================================
 
+// Errors no retry can fix, read off services/ingest rather than copied from a
+// sibling reporter.
+//
+// This list held three of these eleven. Each missing code cost a full retry cycle
+// - three attempts and two backoff sleeps - on every call for the rest of the
+// suite, and RUN_ATTACHMENT_LIMIT_EXCEEDED is the worst of them: once a run is
+// over its quota, EVERY remaining attachment paid that cycle to be told the same
+// thing again.
+//
+// PROJECT_NOT_FOUND is kept although the current service never sends it: an older
+// self-hosted deployment might, and a code that costs nothing to carry is cheaper
+// than the retry storm its absence would cause.
+const PERMANENT_ERROR_CODES = new Set([
+  'PROJECT_NOT_FOUND',
+  'API_KEY_REQUIRED',
+  'INVALID_API_KEY',
+  'INVALID_API_KEY_FORMAT',
+  'SUBSCRIPTION_INACTIVE',
+  'RUN_ACCESS_DENIED',
+  'RUN_NOT_FOUND',
+  'RUN_NOT_ACTIVE',
+  'ATTACHMENT_TOO_LARGE',
+  'RUN_ATTACHMENT_LIMIT_EXCEEDED',
+  'PRESIGN_BINDING_UNKNOWN',
+  'UPLOAD_NOT_FOUND',
+]);
+
 class HttpClient {
   constructor(baseUrl, options = {}) {
     this.baseUrl = baseUrl.replace(/\/$/, '');
@@ -186,7 +213,7 @@ class HttpClient {
         const errorData = await response.json().catch(() => ({}));
         
         // Permanent errors - don't retry
-        if (['PROJECT_NOT_FOUND', 'API_KEY_REQUIRED', 'INVALID_API_KEY'].includes(errorData.code)) {
+        if (PERMANENT_ERROR_CODES.has(errorData.code)) {
           return { error: errorData.code, permanent: true };
         }
 
@@ -452,6 +479,12 @@ export default class M00NJestReporter {
    *   - showStatus: boolean - Whether to show status updates
    */
   async onRunStart(results, options) {
+    // Created on the FIRST line, before anything that can yield. A test case can
+    // reach onTestCaseStart in the same tick this is called, and a promise
+    // assigned later is undefined at exactly the moment it is needed - which is
+    // the whole scenario: a fast first test against a slow run/start.
+    this._runStartPromise = new Promise((resolve) => { this._runStartReady = resolve; });
+
     // =========================================================================
     // CRITICAL: Reset ALL state at the start of each run
     // In Jest watch mode, the same reporter instance is reused across runs.
@@ -555,7 +588,9 @@ export default class M00NJestReporter {
       };
 
       // Start run - project is determined by the API key
-      const resp = await this.http.post('/api/ingest/v2/run/start', {
+      // Held so a test case that finishes first can wait for it instead of being
+      // dropped. Assigned to the promise, not to its result, which is the point.
+      const runStartPromise = this.http.post('/api/ingest/v2/run/start', {
         launch: this.launch,
         tags: this.tags,
         attributes: this.attributes,
@@ -563,6 +598,7 @@ export default class M00NJestReporter {
         startedAt,
         metadata: launchMetadata,
       });
+      const resp = await runStartPromise;
 
       if (resp.error) {
         if (resp.permanent) {
@@ -571,11 +607,13 @@ export default class M00NJestReporter {
           this.log('warn', `Failed to start run: ${resp.error}. Reporter disabled - tests will continue without reporting.`);
         }
         this.disabled = true;
+        this._runStartReady?.();
         return;
       }
 
       this.runId = resp.runId;
       this.runMetadata.startedAt = startedAt;
+      this._runStartReady?.();
       
       this.log('info', `Run started: ${this.runId}`);
     } catch (err) {
@@ -583,6 +621,11 @@ export default class M00NJestReporter {
       this.log('warn', `Reporter initialization failed: ${err.message}. Tests will continue without reporting.`);
       this.addError(`Reporter initialization failed: ${err.message}`);
       this.disabled = true;
+    } finally {
+      // In a finally, not in the catch. Anything waiting on run/start must be
+      // released on EVERY exit from this function, and a reporter that hangs a
+      // user's suite is a worse failure than one that drops a test.
+      this._runStartReady?.();
     }
   }
 
@@ -639,8 +682,17 @@ export default class M00NJestReporter {
    *   - title: string - Test name
    *   - startedAt?: number - Start timestamp
    */
-  onTestCaseStart(test, testCaseStartInfo) {
-    if (this.disabled || !this.runId) return;
+  async onTestCaseStart(test, testCaseStartInfo) {
+    // Deliberately NOT gated on runId. This returned early while run/start was in
+    // flight, so a test that finished first was never tracked and its result had
+    // nowhere to go - the same defect the Playwright reporter carried, and the
+    // same ordinary trigger: a fast first test on a link slower than the suite,
+    // which is a CI runner in a different region.
+    //
+    // Everything up to activeTestCases.set must run BEFORE this function yields,
+    // because Jest does not await it and onTestCaseResult can arrive first. Only
+    // the network call below waits.
+    if (this.disabled) return;
 
     try {
       const testId = crypto.randomUUID();
@@ -684,7 +736,18 @@ export default class M00NJestReporter {
       });
       
       this.stats.testCasesStarted++;
-      
+
+      // The case is tracked by now, so it is safe to yield. run/start may still be
+      // in flight on a fast first test.
+      if (!this.runId && this._runStartPromise) {
+        try {
+          await this._runStartPromise;
+        } catch {
+          // onRunStart has already reported whatever went wrong
+        }
+      }
+      if (this.disabled || !this.runId) return;
+
       // Fire test/start event with correct retry number
       this.http.fire('/api/ingest/v2/test/start', {
         runId: this.runId,
@@ -721,7 +784,19 @@ export default class M00NJestReporter {
    *   - location?: { column, line } - Source location
    *   - invocations?: number - Number of invocations
    */
-  onTestCaseResult(test, testCaseResult) {
+  async onTestCaseResult(test, testCaseResult) {
+    // Same reason as onTestCaseStart: a fast first test can reach here while
+    // run/start is still in flight, and returning early loses the result rather
+    // than delaying it.
+    if (this.disabled) return;
+
+    if (!this.runId && this._runStartPromise) {
+      try {
+        await this._runStartPromise;
+      } catch {
+        // onRunStart has already reported whatever went wrong
+      }
+    }
     if (this.disabled || !this.runId) return;
 
     try {
@@ -1072,6 +1147,13 @@ export default class M00NJestReporter {
    *   - runExecError?: SerializableError - Runtime execution error
    */
   async onRunComplete(testContexts, results) {
+    // Idempotent. Jest normally calls this once, but watch mode reuses the same
+    // reporter instance and a wrapping reporter can call it again; the cost of
+    // not guarding it is a duplicate run/end and a duplicate summary, both of
+    // which read as a bug in the reporter rather than in the caller.
+    if (this._completed) return;
+    this._completed = true;
+
     // Always print summary at the end, even if disabled
     const printSummaryOnExit = () => {
       try {
