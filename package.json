@@ -1,7 +1,7 @@
 {
   "name": "@m00nsolutions/jest-reporter",
   "version": "1.0.4",
-  "description": "Official Jest reporter for M00N Report, an AI-native test management platform - streams live results, retries and attachments into your test cases and releases.",
+  "description": "Official Jest reporter for M00N Report, an AI-native test management platform. Results, retries, console output and coverage land in M00N Report while the suite is still running.",
   "main": "index.mjs",
   "type": "module",
   "exports": {
@@ -27,8 +27,6 @@
     "m00n",
     "m00nreport",
     "test-reporting",
-    "dashboard",
-    "real-time",
     "streaming",
     "test-results",
     "automation",
