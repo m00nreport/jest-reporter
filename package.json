@@ -1,6 +1,6 @@
 {
   "name": "@m00nsolutions/jest-reporter",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "Official Jest reporter for M00N Report, an AI-native test management platform. Results, retries, console output and coverage land in M00N Report while the suite is still running.",
   "main": "index.mjs",
   "type": "module",
@@ -17,7 +17,8 @@
     "LICENSE"
   ],
   "scripts": {
-    "prepublishOnly": "echo 'Ready to publish @m00nsolutions/jest-reporter'"
+    "prepublishOnly": "echo 'Ready to publish @m00nsolutions/jest-reporter'",
+    "test": "node --test"
   },
   "keywords": [
     "jest",

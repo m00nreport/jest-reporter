@@ -16,10 +16,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
-      # No runtime dependencies and no suite yet, so CI checks the two entry
-      # points parse and export a constructible reporter on every supported Node.
+      # No runtime dependencies, so there is nothing to install. The suite runs
+      # on every supported Node because the guarantee it pins - that a reporting
+      # failure never fails the user's run - is enforced through getLastError,
+      # which Jest calls on all of them.
       - run: node --check index.cjs
       - name: ESM entry point loads and exports a class
         run: node -e "import('./index.mjs').then(m => { if (typeof m.default !== 'function') { throw new Error('index.mjs default export is not a constructor'); } })"
       - name: CJS entry point loads and exports a class
         run: node -e "const m = require('./index.cjs'); if (typeof (m.default || m) !== 'function') { throw new Error('index.cjs does not export a constructor'); }"
+      - name: Unit tests
+        run: npm test

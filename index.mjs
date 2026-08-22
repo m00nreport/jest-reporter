@@ -324,7 +324,6 @@ export default class M00NJestReporter {
     
     this.disabled = false;
     this.runId = null;
-    this._lastError = undefined;
     
     // Track active test cases (for onTestCaseStart/onTestCaseResult)
     this.activeTestCases = new Map(); // fullName -> { testId, startedAt, ... }
@@ -462,7 +461,6 @@ export default class M00NJestReporter {
     // =========================================================================
     this.disabled = false;  // Re-enable in case previous run disabled us
     this.runId = null;      // Clear old runId - will be set after successful /run/start
-    this._lastError = undefined;
     this._serviceUnavailableCount = 0;
     
     // Clear all tracking Maps and Sets
@@ -583,7 +581,7 @@ export default class M00NJestReporter {
     } catch (err) {
       // Catch any unexpected errors during initialization
       this.log('warn', `Reporter initialization failed: ${err.message}. Tests will continue without reporting.`);
-      this._lastError = err;
+      this.addError(`Reporter initialization failed: ${err.message}`);
       this.disabled = true;
     }
   }
@@ -1195,7 +1193,7 @@ export default class M00NJestReporter {
       printSummaryOnExit();
     } catch (err) {
       this.log('warn', `Error in reporter onRunComplete: ${err.message}`);
-      this._lastError = err;
+      this.addError(`Error finishing the run: ${err.message}`);
       printSummaryOnExit();
     }
   }
@@ -1259,11 +1257,22 @@ export default class M00NJestReporter {
   }
 
   /**
-   * Required by Jest reporter interface.
-   * Returns the last error that occurred during reporting.
-   * @returns {Error|undefined}
+   * Required by the Jest reporter interface, and the one method here that can
+   * change the outcome of someone's build.
+   *
+   * Jest calls this after the run and FAILS the run, exiting non-zero, if it
+   * returns anything truthy. It exists so a reporter can abort a build. This
+   * reporter never wants that: a reporting problem is not a test failure, and
+   * that promise is the reason it is safe to add to a pipeline that matters.
+   *
+   * So it returns undefined unconditionally, and the field it used to return is
+   * gone rather than merely unassigned - there is nothing left to set by
+   * accident. Failures are recorded with addError() and printed in the run
+   * summary, which informs without deciding.
+   *
+   * @returns {undefined} always
    */
   getLastError() {
-    return this._lastError;
+    return undefined;
   }
 }
