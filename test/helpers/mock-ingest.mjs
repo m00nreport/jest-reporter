@@ -20,6 +20,8 @@ export async function startMockIngest(options = {}) {
   /** path fragment -> milliseconds */
   const holds = new Map();
   const routes = new Map();
+  /** path fragment -> { status, location } */
+  const redirects = new Map();
 
   let inFlight = 0;
   let peakConcurrency = 0;
@@ -51,6 +53,13 @@ export async function startMockIngest(options = {}) {
         failure.remaining -= 1;
         inFlight -= 1;
         return respond(res, failure.status, failure.body);
+      }
+
+      const bounce = matching(redirects, url);
+      if (bounce) {
+        inFlight -= 1;
+        res.writeHead(bounce.status, { Location: bounce.location, 'Content-Type': 'application/json' });
+        return res.end('{}');
       }
 
       const route = matching(routes, url);
@@ -92,6 +101,11 @@ export async function startMockIngest(options = {}) {
       routes.set(fragment, { status, body, contentType });
     },
 
+    /** Answer every request to this path with a redirect to another origin. */
+    redirect(fragment, location, status = 307) {
+      redirects.set(fragment, { status, location });
+    },
+
     /** Hold every request to this path open, so uploads genuinely overlap. */
     hold(fragment, ms) {
       holds.set(fragment, ms);
@@ -107,6 +121,7 @@ export async function startMockIngest(options = {}) {
       failures.clear();
       holds.clear();
       routes.clear();
+      redirects.clear();
       peakConcurrency = 0;
       inFlight = 0;
     },

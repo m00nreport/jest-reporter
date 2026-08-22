@@ -222,6 +222,9 @@ class HttpClient {
           headers,
           body: bodyJson,
           signal: controller.signal,
+          // X-API-Key is a custom header, and a custom header is not stripped on a
+          // cross-origin redirect. The ingest API never redirects, so refuse one.
+          redirect: 'error',
         });
 
         // The timeout stays armed until the body has been read. fetch resolves as
@@ -289,6 +292,8 @@ class HttpClient {
         method: 'POST',
         headers,
         body: bodyJson,
+        // The key must not follow a Location to a host the user never configured.
+        redirect: 'error',
       }).catch(() => {
         // Silently ignore all errors - this is fire-and-forget
       });
@@ -488,6 +493,8 @@ export default class M00NJestReporter {
         const resp = await fetch(`${base}${path}`, {
           method: 'GET',
           signal: AbortSignal.timeout(3000),
+          // The probe judges the configured server, not wherever it points.
+          redirect: 'error',
         });
         if (!resp.ok) continue;
         const body = await resp.json().catch(() => null);
