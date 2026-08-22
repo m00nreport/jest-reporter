@@ -307,41 +307,6 @@ class HttpClient {
     }
   }
 
-  // Create a batcher for step streaming
-  createBatcher(path, options = {}) {
-    const flushInterval = options.flushInterval || 200;
-    const maxBatchSize = options.maxBatchSize || 100;
-
-    let buffer = [];
-    let flushTimer = null;
-
-    const flush = () => {
-      if (flushTimer) {
-        clearTimeout(flushTimer);
-        flushTimer = null;
-      }
-      if (buffer.length === 0) return;
-
-      const items = buffer;
-      buffer = [];
-
-      // Fire-and-forget batch
-      this.fire(path, { items });
-    };
-
-    return {
-      add: (item) => {
-        buffer.push(item);
-        if (buffer.length >= maxBatchSize) {
-          flush();
-        } else if (!flushTimer) {
-          flushTimer = setTimeout(flush, flushInterval);
-        }
-      },
-      flush,
-      getPending: () => buffer.length,
-    };
-  }
 }
 
 // ============================================================================
@@ -374,13 +339,16 @@ export default class M00NJestReporter {
       ? options.attributes 
       : {};
     this.debug = options.debug || process.env.M00N_DEBUG === 'true';
-    this.realtime = options.realtime !== false;
-    
-    // New options for Jest-specific features
-    this.includeConsole = options.includeConsole || false;
+    // `realtime`, `flushInterval`, `maxBatchSize` and `includeConsole` used to be
+    // read here and then used by nothing: this reporter sends every result as it
+    // completes and has no batcher to configure, and console output is captured
+    // per FILE by Jest, so "attach it to each test" was never implementable as
+    // written. They are gone rather than faked - a documented option that does
+    // nothing is worse than an absent one, because the user stops looking for
+    // the real cause.
     this.includeCoverage = options.includeCoverage || false;
     this.includeSnapshots = options.includeSnapshots !== false;
-    this.slowTestThreshold = options.slowTestThreshold || 5000;
+    this.slowTestThreshold = positiveNumber(options.slowTestThreshold, 5000);
     
     
     this.disabled = false;
@@ -437,7 +405,6 @@ export default class M00NJestReporter {
         unchecked: 0,
         total: 0,
       },
-      consoleOutput: [],
       perfStats: {
         totalRuntime: 0,
         slowTests: [],
@@ -449,15 +416,23 @@ export default class M00NJestReporter {
     this.errorMessages = [];
     
     // Validate required options
+    // _unconfigured, not just disabled: onRunStart resets `disabled` so a
+    // watch session recovers from a transient outage, and that reset used to
+    // undo this one too. Every forked PR without secrets then went to the
+    // network anyway and printed our failure into their log, which reads as our
+    // reporter crashing on them. A missing option cannot be fixed by a retry,
+    // so it is remembered separately and the reset leaves it alone.
     if (!this.serverUrl) {
       this.log('warn', '"serverUrl" is required. Set via options or M00N_SERVER_URL env. Reporter disabled.');
       this.disabled = true;
+      this._unconfigured = true;
       return;
     }
     
     if (!this.apiKey) {
       this.log('warn', '"apiKey" is required. Set via options or M00N_API_KEY env. Reporter disabled.');
       this.disabled = true;
+      this._unconfigured = true;
       return;
     }
     
@@ -469,7 +444,9 @@ export default class M00NJestReporter {
     this.http = new HttpClient(this.serverUrl, {
       apiKey: this.apiKey,
       timeout: positiveNumber(options.timeout, 30000),
-      maxRetries: positiveNumber(options.maxRetries, 3),
+      // noRetry is the documented "send each request once", and it was read
+      // nowhere. It collapses to a retry ceiling of 1.
+      maxRetries: options.noRetry ? 1 : positiveNumber(options.maxRetries, 3),
       debug: this.debug,
     });
     
@@ -559,7 +536,7 @@ export default class M00NJestReporter {
     // new runs, causing tests to be reported to the wrong runId or stats to
     // accumulate incorrectly.
     // =========================================================================
-    this.disabled = false;  // Re-enable in case previous run disabled us
+    this.disabled = Boolean(this._unconfigured);  // a run-time failure must not outlive its run
     this.runId = null;      // Clear old runId - will be set after successful /run/start
     this._serviceUnavailableCount = 0;
     
@@ -590,7 +567,6 @@ export default class M00NJestReporter {
         unchecked: 0,
         total: 0,
       },
-      consoleOutput: [],
       perfStats: {
         totalRuntime: 0,
         slowTests: [],
@@ -608,6 +584,15 @@ export default class M00NJestReporter {
     // =========================================================================
     // End of state reset
     // =========================================================================
+
+    // A reporter that told the user it was disabled makes no request at all -
+    // not even the health probe. Anything else contradicts the warning it
+    // printed, and on a forked PR without secrets that lone failing request is
+    // the only thing the contributor sees from us.
+    if (this.disabled) {
+      this._runStartReady?.();
+      return;
+    }
 
     // Wrap entire onRunStart in try-catch to ensure test run continues even if reporter fails
     try {
@@ -1052,14 +1037,6 @@ export default class M00NJestReporter {
         });
       }
       
-      // Collect console output if enabled
-      if (this.includeConsole && testResult.console && testResult.console.length > 0) {
-        this.testResults.consoleOutput.push({
-          file: fileName,
-          messages: testResult.console.slice(0, 50), // Limit to 50 messages per file
-        });
-      }
-      
       // Collect snapshot stats
       if (testResult.snapshot && this.includeSnapshots) {
         this.testResults.snapshots.added += testResult.snapshot.added || 0;
@@ -1087,6 +1064,16 @@ export default class M00NJestReporter {
         this.testResults.coverage.files.push(fileName);
       }
       
+      // A file that never loaded reports itself.
+      //
+      // A syntax error or a bad import means Jest calls no per-test hook for
+      // anything in the file - there are no test cases to report, because none
+      // were ever defined. So the single most important thing a dashboard can
+      // show, the file that broke the build, was the one thing it could not:
+      // the launch just had fewer tests than the run before it, with nothing to
+      // say why. One synthetic result per dead file, carrying the load error.
+      this.reportSuiteLoadFailure(testResult, filePath, fileName);
+
       // Process any test cases that weren't handled by onTestCaseResult
       // (for Jest versions < 28 or fallback)
       // Check completedTestCases to avoid duplicate reporting
@@ -1119,6 +1106,59 @@ export default class M00NJestReporter {
    */
   onTestFileResult(test, testResult, aggregatedResult) {
     this.onTestResult(test, testResult, aggregatedResult);
+  }
+
+  /**
+   * Report a test file that failed before any test in it could run.
+   *
+   * Only when the file produced no test results at all: a file whose tests ran
+   * reports itself through them, and emitting this as well would add a phantom
+   * test to every ordinary run. `testExecError` is Jest's own signal for it;
+   * `failureMessage` with an empty result list is the same event seen through
+   * an older Jest.
+   */
+  reportSuiteLoadFailure(testResult, filePath, fileName) {
+    const cases = testResult.testResults || [];
+    if (cases.length > 0) return;
+    const execError = testResult.testExecError;
+    if (!execError && !testResult.failureMessage) return;
+
+    const message = stripAnsi(
+      execError?.message || testResult.failureMessage || 'Test file failed to run'
+    );
+    const stack = stripAnsi(execError?.stack || testResult.failureMessage || message);
+    const testId = crypto.randomUUID();
+    const titlePath = ['Jest', 'Suite failures', fileName || 'test.js', 'Test file failed to run'];
+    const endedAt = nowIso();
+    const startedAt = new Date(Date.now() - (testResult.perfStats?.runtime || 0)).toISOString();
+
+    this.http.fire('/api/ingest/v2/test/start', {
+      runId: this.runId, testId, titlePath, filePath, retry: 0, startedAt,
+    });
+
+    const operation = this.http.post('/api/ingest/v2/test/complete', {
+      testId,
+      runId: this.runId,
+      titlePath,
+      filePath,
+      retry: 0,
+      startedAt,
+      endedAt,
+      status: 'failed',
+      duration: testResult.perfStats?.runtime || 0,
+      error: { message, stack },
+      attachments: [],
+    }).then(resp => {
+      if (resp.error) {
+        this.addError(`Failed to report suite failure: ${resp.error}`);
+      } else {
+        this.stats.testCasesCompleted++;
+      }
+    }).catch(err => {
+      this.addError(`Unexpected error reporting suite failure: ${err.message}`);
+    });
+
+    this.pendingOperations.push(operation);
   }
 
   /**
@@ -1230,18 +1270,32 @@ export default class M00NJestReporter {
       }
     };
     
-    if (this.disabled || !this.runId) {
+    // Only `!this.runId` returns early. A reporter disabled mid-run still has a
+    // launch open on the server, and skipping run/end left it "Running" at the
+    // top of the Launches list forever - a rolling deploy during a long suite
+    // was enough to produce one, and nothing in the UI can close it.
+    if (!this.runId) {
       printSummaryOnExit();
       return;
     }
 
     try {
 
-      // Wait for all pending operations with timeout
-      if (this.pendingOperations.length > 0) {
+      // Wait for all pending operations with timeout. Skipped when the reporter
+      // was disabled: those operations are against a server we have given up
+      // on, and waiting on them only delays the one request still worth making.
+      if (!this.disabled && this.pendingOperations.length > 0) {
         this.log('info', `Waiting for ${this.pendingOperations.length} pending operations...`);
+        // The handle is cleared on BOTH paths. Left running, it holds Node's
+        // event loop open for the full minute after an otherwise finished run,
+        // which is what produced Jest's "did not exit one second after the test
+        // run completed" on every green run - and sent the user looking for an
+        // open handle in their own code.
+        let timer = null;
         try {
-          const timeout = new Promise(resolve => setTimeout(() => resolve('timeout'), 60000));
+          const timeout = new Promise(resolve => {
+            timer = setTimeout(() => resolve('timeout'), 60000);
+          });
           const waitResult = await Promise.race([
             Promise.allSettled(this.pendingOperations),
             timeout
@@ -1252,11 +1306,15 @@ export default class M00NJestReporter {
           }
         } catch (e) {
           this.addError(`Error waiting for pending operations: ${e.message}`);
+        } finally {
+          if (timer) clearTimeout(timer);
         }
       }
 
       // Small delay for final network I/O
-      await new Promise(r => setTimeout(r, 200));
+      if (!this.disabled) {
+        await new Promise(r => setTimeout(r, 200));
+      }
 
       // Determine final status
       let status = 'finished';
@@ -1291,8 +1349,8 @@ export default class M00NJestReporter {
         success: results.success,
         wasInterrupted: results.wasInterrupted,
         
-        // Snapshots (from aggregated results)
-        snapshots: results.snapshot ? {
+        // Snapshots (from aggregated results), when the user asked for them
+        snapshots: !this.includeSnapshots ? undefined : results.snapshot ? {
           added: results.snapshot.added,
           matched: results.snapshot.matched,
           updated: results.snapshot.updated,
@@ -1308,8 +1366,8 @@ export default class M00NJestReporter {
         // Open handles
         openHandlesCount: results.openHandles?.length || 0,
         
-        // Coverage (summary only)
-        coverageAvailable: !!results.coverageMap,
+        // Coverage (summary only), when the user asked for it
+        coverageAvailable: this.includeCoverage ? !!results.coverageMap : undefined,
         
         // Reporter stats
         reporterStats: {

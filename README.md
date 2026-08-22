@@ -80,13 +80,9 @@ Options go in the reporter tuple. The five most useful in CI also read an enviro
 | `tags` | `M00N_TAGS` | `string[]` | `[]` | Tags for the run. The env var takes a comma-separated list. |
 | `debug` | `M00N_DEBUG` | `boolean` | `false` | Log what the reporter is doing. The first thing to turn on when nothing appears. |
 | `attributes` | | `object` | `{}` | Custom metadata. `branch` and `triggered_by` are rendered on the launch card; any other key is stored and readable over the API. |
-| `realtime` | | `boolean` | `true` | Send each result as it completes instead of batching to the end |
-| `includeConsole` | | `boolean` | `false` | Attach captured console output to each test |
 | `includeCoverage` | | `boolean` | `false` | Send the coverage summary with the run |
 | `includeSnapshots` | | `boolean` | `true` | Send snapshot counts (written, updated, unmatched) |
 | `slowTestThreshold` | | `number` | `5000` | Milliseconds above which a test is marked slow |
-| `flushInterval` | | `number` | `200` | Milliseconds between batch sends |
-| `maxBatchSize` | | `number` | `100` | Results per batch |
 | `timeout` | | `number` | `30000` | Milliseconds before a request to the server is abandoned |
 | `maxRetries` | | `number` | `3` | Attempts per failed request |
 | `noRetry` | | `boolean` | `false` | `true` sends each request once. Useful when a slow network is padding your CI time. |
