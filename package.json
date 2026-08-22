@@ -17,8 +17,8 @@
     "LICENSE"
   ],
   "scripts": {
-    "prepublishOnly": "echo 'Ready to publish @m00nsolutions/jest-reporter'",
-    "test": "node --test"
+    "prepublishOnly": "npm test",
+    "test": "node --test \"test/**/*.test.mjs\""
   },
   "keywords": [
     "jest",
