@@ -1,7 +1,7 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import M00NJestReporter from '../index.mjs';
-import { startMockIngest, fakeTest, fakeCase } from './helpers/mock-ingest.mjs';
+import { startMockIngest, fakeTest, fakeCase } from '../test-helpers/mock-ingest.mjs';
 
 /**
  * Two ways a whole run's results can disappear without anyone being told: a

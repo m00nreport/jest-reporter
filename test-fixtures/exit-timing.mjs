@@ -6,8 +6,8 @@
  * reporter clean up its timers" answerable by the clock and by nothing else -
  * an in-process assertion cannot distinguish our handle from the test runner's.
  */
-import M00NJestReporter from '../../index.mjs';
-import { startMockIngest, fakeTest, fakeCase } from '../helpers/mock-ingest.mjs';
+import M00NJestReporter from '../index.mjs';
+import { startMockIngest, fakeTest, fakeCase } from '../test-helpers/mock-ingest.mjs';
 
 const mock = await startMockIngest();
 const reporter = new M00NJestReporter({}, { serverUrl: mock.url, apiKey: 'm00n_test_key' });

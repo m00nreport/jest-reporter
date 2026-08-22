@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import M00NJestReporter from '../index.mjs';
-import { startMockIngest, fakeTest, fakeCase } from './helpers/mock-ingest.mjs';
+import { startMockIngest, fakeTest, fakeCase } from '../test-helpers/mock-ingest.mjs';
 
 /**
  * How a run ends: the launch is closed, a file that never loaded is reported,
@@ -154,7 +154,7 @@ test('the process exits as soon as the run is over', async () => {
   // Measured from outside, because nothing inside the process can tell our
   // timer apart from the test runner's own.
   const started = Date.now();
-  const child = spawn(process.execPath, [fileURLToPath(new URL('./fixtures/exit-timing.mjs', import.meta.url))], {
+  const child = spawn(process.execPath, [fileURLToPath(new URL('../test-fixtures/exit-timing.mjs', import.meta.url))], {
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let stderr = '';
