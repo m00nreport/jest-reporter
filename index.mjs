@@ -43,21 +43,22 @@
 // Usage in jest.config.js:
 //   reporters: [
 //     'default',
-//     ['./reporter/m00n-jest-reporter.mjs', {
-//       serverUrl: 'http://localhost:4001',  // Required: ingest service URL
-//       apiKey: 'm00n_xxxxxxxxxxxx...',      // Required: project API key (identifies both org and project)
+//     ['@m00nsolutions/jest-reporter', {
+//       serverUrl: 'http://localhost:4001',  // Required: ingest URL
+//       apiKey: 'm00n_xxxxxxxxxxxx...',      // Required: project API key
 //       launch: 'My test run',               // Optional: run title
-//       tags: ['smoke', 'api'],              // Optional: tags array
-//       attributes: {                        // Optional: custom key-value metadata
+//       tags: ['smoke', 'api'],              // Optional
+//       attributes: {                        // Optional: custom metadata
 //         ciJobUrl: 'https://...',
 //         environment: 'staging',
 //       },
-//       debug: false,                        // Optional: debug logs
-//       realtime: true,                      // Optional: stream steps in real-time
-//       includeConsole: false,               // Optional: include console output
-//       includeCoverage: false,              // Optional: include coverage summary
-//       includeSnapshots: true,              // Optional: include snapshot info
-//       slowTestThreshold: 5000,             // Optional: threshold for slow tests (ms)
+//       debug: false,                        // Optional: log what the reporter is doing
+//       includeCoverage: false,              // Optional: send whether coverage was collected
+//       includeSnapshots: true,              // Optional: send snapshot counts
+//       slowTestThreshold: 5000,             // Optional: ms above which a test is slow
+//       timeout: 30000,                      // Optional: ms before a request is abandoned
+//       maxRetries: 3,                       // Optional: attempts per failed request
+//       noRetry: false,                      // Optional: true sends each request once
 //     }]
 //   ]
 //
