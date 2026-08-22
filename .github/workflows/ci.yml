@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  load:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: ['18', '20', '22']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      # No runtime dependencies and no suite yet, so CI checks the two entry
+      # points parse and export a constructible reporter on every supported Node.
+      - run: node --check index.cjs
+      - name: ESM entry point loads and exports a class
+        run: node -e "import('./index.mjs').then(m => { if (typeof m.default !== 'function') { throw new Error('index.mjs default export is not a constructor'); } })"
+      - name: CJS entry point loads and exports a class
+        run: node -e "const m = require('./index.cjs'); if (typeof (m.default || m) !== 'function') { throw new Error('index.cjs does not export a constructor'); }"

@@ -1,0 +1,63 @@
+{
+  "name": "@m00nsolutions/jest-reporter",
+  "version": "1.0.4",
+  "description": "Official Jest reporter for M00N Report, an AI-native test management platform - streams live results, retries and attachments into your test cases and releases.",
+  "main": "index.mjs",
+  "type": "module",
+  "exports": {
+    ".": {
+      "import": "./index.mjs",
+      "require": "./index.cjs"
+    }
+  },
+  "files": [
+    "index.mjs",
+    "index.cjs",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "prepublishOnly": "echo 'Ready to publish @m00nsolutions/jest-reporter'"
+  },
+  "keywords": [
+    "jest",
+    "test",
+    "reporter",
+    "testing",
+    "m00n",
+    "m00nreport",
+    "test-reporting",
+    "dashboard",
+    "real-time",
+    "streaming",
+    "test-results",
+    "automation",
+    "unit-test",
+    "integration-test",
+    "test management",
+    "test case management",
+    "TMS",
+    "MCP"
+  ],
+  "author": "M00N Report",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/m00nreport/jest-reporter.git"
+  },
+  "homepage": "https://m00nreport.com/documentation/reporters/jest",
+  "bugs": {
+    "url": "https://github.com/m00nreport/jest-reporter/issues"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "peerDependencies": {
+    "jest": ">=28.0.0"
+  },
+  "peerDependenciesMeta": {
+    "jest": {
+      "optional": false
+    }
+  }
+}

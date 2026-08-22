@@ -1,0 +1,31 @@
+# Ignore development files
+*.test.js
+*.spec.js
+__tests__/
+test/
+tests/
+coverage/
+.nyc_output/
+
+# Ignore config files
+.eslintrc*
+.prettierrc*
+tsconfig.json
+jest.config.*
+
+# Ignore git/ci files
+.github/
+.gitlab/
+.git/
+
+# Ignore IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Ignore local files
+*.log
+*.local
+.env*
