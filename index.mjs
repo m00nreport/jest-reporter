@@ -169,6 +169,19 @@ const PERMANENT_ERROR_CODES = new Set([
  * would abort instantly and as a retry count it would send nothing at all, and
  * neither is what anyone means by setting it.
  */
+/**
+ * The key a test case is tracked under.
+ *
+ * A test's identity is its file plus its full name, never the name alone: Jest
+ * reuses names across files as a matter of course.
+ */
+function caseKey(filePath, fullName) {
+  // JSON rather than a separator character: a NUL makes the source file read as
+  // binary to ordinary tools, and every printable separator can appear in a path
+  // or a test name.
+  return JSON.stringify([filePath || '', fullName]);
+}
+
 function positiveNumber(value, fallback) {
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
@@ -503,6 +516,35 @@ export default class M00NJestReporter {
    *   - estimatedTime: number - Estimated time for the run in seconds
    *   - showStatus: boolean - Whether to show status updates
    */
+  /**
+   * Liveness probe. Two paths, a validated body, and no authority over anything.
+   *
+   * /api/ingest/health is tried first because it is the edge-routable path in the
+   * published contract and the one that survives a proxy forwarding only /api/*.
+   * The body check is the half that matters in production: the M00N Report cloud
+   * answers an unrouted path with the single-page app shell and a 200, so a probe
+   * reading only the status passes against a service it never reached - which made
+   * a fail-closed gate simultaneously fail-open, and is why this survived to a
+   * published release.
+   */
+  async probeHealth() {
+    const base = String(this.serverUrl || '').replace(/[/]+$/, '');
+    for (const path of ['/api/ingest/health', '/healthz']) {
+      try {
+        const resp = await fetch(`${base}${path}`, {
+          method: 'GET',
+          signal: AbortSignal.timeout(3000),
+        });
+        if (!resp.ok) continue;
+        const body = await resp.json().catch(() => null);
+        if (body && body.ok === true) return true;
+      } catch {
+        // try the next path; an unreachable probe is not an error worth raising
+      }
+    }
+    return false;
+  }
+
   async onRunStart(results, options) {
     // Created on the FIRST line, before anything that can yield. A test case can
     // reach onTestCaseStart in the same tick this is called, and a promise
@@ -578,23 +620,13 @@ export default class M00NJestReporter {
 
       this.log('info', `Starting run with ${total} test suites (estimated: ${formatDuration(this.runMetadata.estimatedTime * 1000)})...`);
 
-      // Health check + run start
-      try {
-        const healthResp = await fetch(`${this.serverUrl}/healthz`, {
-          method: 'GET',
-          signal: AbortSignal.timeout(3000),
-        });
-        
-        if (!healthResp.ok) {
-          this.log('warn', `Server unavailable at ${this.serverUrl}. Reporter disabled - tests will continue without reporting.`);
-          this.disabled = true;
-          return;
-        }
-      } catch (e) {
-        this.log('warn', `Server health check failed: ${e.message}. Reporter disabled - tests will continue without reporting.`);
-        this.disabled = true;
-        return;
-      }
+      // The probe is ADVISORY. It used to return here, which disabled the whole
+      // run on one unroutable GET - and behind a reverse proxy that forwards only
+      // /api/*, or on any server that does not implement that path, that is every
+      // run. run/start below is what actually decides whether reporting is
+      // possible; this only chooses the wording when run/start has independently
+      // failed.
+      const probeOk = await this.probeHealth();
 
       // Build launch metadata
       const launchMetadata = {
@@ -626,7 +658,12 @@ export default class M00NJestReporter {
       const resp = await runStartPromise;
 
       if (resp.error) {
-        if (resp.permanent) {
+        // The probe's one real job: telling a user whose run/start failed whether
+        // the server is unreachable or their key is wrong. Two very different
+        // next actions.
+        if (!probeOk) {
+          this.log('warn', `Server unavailable at ${this.serverUrl}. Reporter disabled - tests will continue without reporting.`);
+        } else if (resp.permanent) {
           this.log('warn', `${resp.error}. Reporter disabled - tests will continue without reporting.`);
         } else {
           this.log('warn', `Failed to start run: ${resp.error}. Reporter disabled - tests will continue without reporting.`);
@@ -748,7 +785,12 @@ export default class M00NJestReporter {
       ];
       
       // Store active test case info (including attempt number)
-      this.activeTestCases.set(fullName, {
+      // Keyed by file AND name. fullName alone collides across files, and Jest
+      // reuses names constantly - "renders", "returns 200", "throws on bad input".
+      // The second start overwrote the first, so the first test's result was
+      // posted against the second test's id and the first was never completed:
+      // one wrong result, one test left hanging in the dashboard forever.
+      this.activeTestCases.set(caseKey(filePath, fullName), {
         testId,
         startedAt,
         titlePath,
@@ -826,7 +868,7 @@ export default class M00NJestReporter {
 
     try {
       const fullName = testCaseResult.fullName;
-      const activeTestCase = this.activeTestCases.get(fullName);
+      const activeTestCase = this.activeTestCases.get(caseKey(test.path, fullName));
       
       let testId, startedAt, titlePath, filePath;
       
@@ -836,7 +878,7 @@ export default class M00NJestReporter {
         startedAt = activeTestCase.startedAt;
         titlePath = activeTestCase.titlePath;
         filePath = activeTestCase.filePath;
-        this.activeTestCases.delete(fullName);
+        this.activeTestCases.delete(caseKey(test.path, fullName));
       } else {
         // Test case wasn't tracked (skipped/todo tests skip onTestCaseStart)
         testId = crypto.randomUUID();
