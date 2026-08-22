@@ -5,15 +5,11 @@
 [![node](https://img.shields.io/node/v/@m00nsolutions/jest-reporter.svg)](https://www.npmjs.com/package/@m00nsolutions/jest-reporter)
 [![license](https://img.shields.io/npm/l/@m00nsolutions/jest-reporter.svg)](https://github.com/m00nreport/jest-reporter/blob/main/LICENSE)
 
-Official Jest reporter for [M00N Report](https://m00nreport.com), an AI-native test management platform. Results, retries, console output and coverage land in M00N Report while the suite is still running.
+Official Jest reporter for [M00N Report](https://m00nreport.com), an AI-native test management platform. Results, retries and failures land in M00N Report while the suite is still running.
 
-## Features
+## Scope
 
-- **Live, not post-run** - results stream per test case, so a failing suite is visible before it finishes
-- **Retry history** - every attempt is recorded, not just the final verdict
-- **Console, coverage and snapshots** - optional per-test extras, off or on by a single flag
-- **Configurable from the environment** - the five options CI usually supplies can come from env vars with no config edit
-- **Never fails your run** - a reporting problem disables the reporter and leaves the suite alone
+This reporter sends test results and run metadata, and nothing else. There are no attachments, no per-test steps and no linking of a result to a manual test case, because Jest has an API for none of the three. Console output is not sent either: Jest buffers it per file rather than per test, so there is nothing to attach to an individual result. Screenshots, videos, traces and step timings need the [Playwright reporter](https://www.npmjs.com/package/@m00nsolutions/playwright-reporter); linking results to manual cases is in the Playwright, pytest, NUnit and JUnit 5 reporters.
 
 ## Requirements
 
@@ -51,6 +47,8 @@ module.exports = {
 };
 ```
 
+Keep `'default'` first, or Jest's own output disappears behind this reporter's.
+
 ### 3. Run your tests, and check it worked
 
 ```bash
@@ -60,38 +58,55 @@ npx jest
 The reporter prints a summary at the end of every run, whether or not it reported anything:
 
 ```
+════════════════════════════════════════════════════════════
 [M00NJestReporter] Run Summary
 ────────────────────────────────────────────────────────────
   Run ID:        9f3c1a7e-4d21-4b8a-9e77-2c5b1d0a6f84
   Test Cases:    142 completed
+────────────────────────────────────────────────────────────
+  Jest Results:
+    Passed:      140/142 tests
+    Failed:      2
+    Pending:     0
+    Todo:        0
+    Duration:    48.21s
+════════════════════════════════════════════════════════════
 ```
 
 A real Run ID means the run reached the server, and it is already in the project's **Launches** list. `Run ID: N/A` means the reporter disabled itself; the warning explaining why is above the summary, and [Troubleshooting](#troubleshooting) lists them.
 
 ## Configuration
 
-Options go in the reporter tuple. The five most useful in CI also read an environment variable, and the option wins when both are set.
+Options go in the reporter tuple. The five options CI usually supplies also read an environment variable, and a set option wins over it. An option left empty or `false` falls through to the environment variable, so `M00N_DEBUG=true` still turns on debug logging against an explicit `debug: false`.
 
 | Option | Env var | Type | Default | Description |
 |---|---|---|---|---|
-| `serverUrl` | `M00N_SERVER_URL` | `string` | **required** | Your M00N Report URL. Without it the reporter disables itself and the suite runs unreported. |
+| `serverUrl` | `M00N_SERVER_URL` | `string` | **required** | Your M00N Report URL: root origin, no `/api`, no trailing slash. Without it the reporter disables itself and the suite runs unreported. |
 | `apiKey` | `M00N_API_KEY` | `string` | **required** | Project API key. Identifies both organization and project. |
-| `launch` | `M00N_LAUNCH` | `string` | `'Jest Run {date}'` | Title for this run, shown on the launch card |
+| `launch` | `M00N_LAUNCH` | `string` | `'Jest Run {date}'` | Title for this run, shown on the launch card. |
 | `tags` | `M00N_TAGS` | `string[]` | `[]` | Tags for the run. The env var takes a comma-separated list. |
 | `debug` | `M00N_DEBUG` | `boolean` | `false` | Log what the reporter is doing. The first thing to turn on when nothing appears. |
-| `attributes` | | `object` | `{}` | Custom metadata. `branch` and `triggered_by` are rendered on the launch card; any other key is stored and readable over the API. |
-| `includeCoverage` | | `boolean` | `false` | Send the coverage summary with the run |
-| `includeSnapshots` | | `boolean` | `true` | Send snapshot counts (written, updated, unmatched) |
-| `slowTestThreshold` | | `number` | `5000` | Milliseconds above which a test is marked slow |
-| `timeout` | | `number` | `30000` | Milliseconds before a request to the server is abandoned |
-| `maxRetries` | | `number` | `3` | Attempts per failed request |
-| `noRetry` | | `boolean` | `false` | `true` sends each request once. Useful when a slow network is padding your CI time. |
+| `attributes` | | `object` | `{}` | Custom metadata. Every key is shown on the launch card. `branch`, `triggered_by`, `commit`, `trigger`, `pipeline`, `build_number` and `environment` get an icon, `commit` is shortened to its first 7 characters, and `build_url` becomes the launch's CI link instead of a row. |
+| `includeCoverage` | | `boolean` | `false` | Add one boolean to the run, `coverageAvailable`, saying whether Jest produced a coverage map. No coverage numbers are sent. It is only true when the run itself collected coverage, so it needs `jest --coverage`. |
+| `includeSnapshots` | | `boolean` | `true` | Send snapshot counts with the run: added, matched, updated, unmatched, unchecked. |
+| `slowTestThreshold` | | `number` | `5000` | Milliseconds above which a test is counted slow. The ten slowest are sent with the run. |
+| `timeout` | | `number` | `30000` | Milliseconds before a request to the server is abandoned. |
+| `maxRetries` | | `number` | `3` | Attempts per failed request. Errors the server marks permanent, such as a rejected key, are never retried. |
+| `noRetry` | | `boolean` | `false` | `true` sends each request once, overriding `maxRetries`. Useful when a slow network is padding your CI time. |
+
+## Retries
+
+Jest re-runs a failing test only when `jest.retryTimes(n)` is set (jest-circus, Jest 27 and newer). With it, every attempt is reported rather than only the final verdict, so a flaky test is visible as flaky instead of as a pass.
+
+```javascript
+jest.retryTimes(2);
+```
 
 ## What Gets Sent
 
-To `serverUrl` over HTTPS: test names and file paths, durations, pass and fail status, error messages and stack traces, retry attempts, and whichever of console output, coverage summary and snapshot counts you enabled.
+To `serverUrl` over HTTPS, as each test finishes: its title and describe hierarchy, the file path, duration, status, failure messages and stack traces with ANSI codes stripped, and which attempt it was. At the end of the run: Jest's own totals and timings, the ten slowest tests, and whichever of the snapshot counts and the coverage flag you enabled.
 
-Not sent: your source code, and no environment variables beyond what you put in `attributes` yourself. The API key is never written to the log, including under `debug`.
+Not sent: your source code, console output, attachments of any kind, and any environment variable beyond what you put in `attributes` yourself. The API key travels in the `X-API-Key` header and is never written to the log, including under `debug`.
 
 ## Troubleshooting
 
@@ -101,16 +116,18 @@ Every message below is printed by the reporter and prefixed `[M00NJestReporter]`
 |---|---|
 | `"apiKey" is required. Set via options or M00N_API_KEY env. Reporter disabled.` | The key never reached the config. In CI, most often a forked pull request: GitHub does not expose secrets to them, so `secrets.M00N_API_KEY` is an empty string. |
 | `"serverUrl" is required. Set via options or M00N_SERVER_URL env. Reporter disabled.` | Neither the option nor the environment variable is set. |
-| `Server unavailable at URL. Reporter disabled` | The health check did not answer. A wrong URL, or a proxy that does not forward the path. |
-| `Server health check failed: ...` | The URL resolved but the request itself failed. The message carries the underlying error. |
+| `INVALID_API_KEY. Reporter disabled - tests will continue without reporting.` | The key reached the server and was rejected: revoked, or belonging to another instance. The server's error code is printed as it arrives, so `INVALID_API_KEY_FORMAT`, `SUBSCRIPTION_INACTIVE` and the other permanent codes appear the same way. None of them is retried. |
+| `Failed to start run: ... Reporter disabled - tests will continue without reporting.` | The server answered but refused the run, and the retries ran out. The text after the colon is the server's own. |
+| `Server unavailable at URL. Reporter disabled - tests will continue without reporting.` | Starting the run failed and the liveness probe did not answer either: a wrong URL, or the server is down. A proxy that blocks only the probe path is not enough on its own, because the probe is advisory and the run request is what decides. |
+| `Multiple service failures detected. Disabling reporter for remaining tests.` | Five consecutive results failed to send, usually a deploy landing during a long suite. The launch is still closed at the end, holding the tests reported up to that point. |
 
 Nothing at all in the output means the reporter never loaded. Check that the tuple is in `reporters:` and that the package name is spelled in full.
 
 ## Known Limitations
 
-- **No attachments.** Jest has no attachment API, so nothing is uploaded with a result. For screenshots, videos and traces, use the [Playwright reporter](https://www.npmjs.com/package/@m00nsolutions/playwright-reporter).
-- **No linking to manual test cases.** This reporter does not read a case id, so its results are not counted as coverage of a manual case. The Playwright, pytest, NUnit and JUnit 5 reporters do.
 - **No CI auto-detection.** Branch, commit and build URL are not detected. Map them yourself in `attributes`, which is one line each.
+- **Sharding produces one run per shard.** Each `jest --shard` invocation is a separate process with its own reporter and there is no merge step, so four shards appear as four launches. Give each a distinct `launch` title, or report from an unsharded job.
+- **Runs are not linked to releases.** The reporter reports a launch; attaching launches to a release is done in the app or over [MCP](https://m00nreport.com/documentation/mcp/quick-start).
 - **A reporting failure is always silent.** Deliberate, and it means a misconfigured reporter and a working one produce the same green suite. The Run Summary is the only difference.
 
 Populating CI metadata by hand:

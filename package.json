@@ -1,7 +1,7 @@
 {
   "name": "@m00nsolutions/jest-reporter",
   "version": "1.1.0",
-  "description": "Official Jest reporter for M00N Report, an AI-native test management platform. Results, retries, console output and coverage land in M00N Report while the suite is still running.",
+  "description": "Official Jest reporter for M00N Report, an AI-native test management platform. Results, retries and failures land in M00N Report while the suite is still running.",
   "main": "index.mjs",
   "type": "module",
   "exports": {
